@@ -693,6 +693,10 @@ Http2Status Http2ServerTransport::ProcessIncomingFrame(
 
 Http2Status Http2ServerTransport::ProcessIncomingFrame(
     Http2SecurityFrame&& frame) {
+  Http2Status status = read_context_.OnSecurityFrameReceived();
+  if (GPR_UNLIKELY(!status.IsOk())) {
+    return status;
+  }
   if (settings_->IsSecurityFrameExpected()) {
     security_frame_handler_->ProcessPayload(std::move(frame.payload));
   }

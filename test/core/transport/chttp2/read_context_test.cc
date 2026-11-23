@@ -18,6 +18,7 @@
 
 #include "src/core/ext/transport/chttp2/transport/read_context.h"
 
+#include <cstdint>
 #include <optional>
 #include <utility>
 
@@ -742,6 +743,85 @@ TEST_P(ReadContextTest, ValidateHeaderContinuationForWrongStream) {
   // The validator must reject this because the stream IDs don't match.
   EXPECT_FALSE(result.IsOk());
   EXPECT_EQ(result.GetConnectionErrorCode(), Http2ErrorCode::kProtocolError);
+}
+
+TEST_P(ReadContextTest, OnSecurityFrameReceivedMaxPerReadCycle) {
+  // Up to kCurrentCycleMaxSecurityFrames (64) SECURITY frames are allowed in a
+  // single read cycle.
+  for (uint32_t i = 0u; i < kCurrentCycleMaxSecurityFrames; ++i) {
+    const Http2Status result = readContext->OnSecurityFrameReceived();
+    EXPECT_TRUE(result.IsOk());
+  }
+
+  // The 65th SECURITY frame in the same read cycle must trigger an
+  // ENHANCE_YOUR_CALM connection error.
+  const Http2Status overflow_result = readContext->OnSecurityFrameReceived();
+  EXPECT_FALSE(overflow_result.IsOk());
+  EXPECT_EQ(overflow_result.GetType(),
+            Http2Status::Http2ErrorType::kConnectionError);
+  EXPECT_EQ(overflow_result.GetConnectionErrorCode(),
+            Http2ErrorCode::kEnhanceYourCalm);
+  EXPECT_EQ(overflow_result.GetAbslConnectionError().message(),
+            GrpcErrors::kTooManySecurityFrames);
+}
+
+TEST_P(ReadContextTest, OnSecurityFrameReceivedResetsAcrossReadCycles) {
+  // Consume the full quota in the first read cycle.
+  for (uint32_t i = 0u; i < kCurrentCycleMaxSecurityFrames; ++i) {
+    EXPECT_TRUE(readContext->OnSecurityFrameReceived().IsOk());
+  }
+
+  // Completing a write cycle (ResumeReadLoopIfPaused) resets the counter so a
+  // full quota is accepted again, while exceeding it still fails.
+  readContext->ResumeReadLoopIfPaused();
+  for (uint32_t i = 0u; i < kCurrentCycleMaxSecurityFrames; ++i) {
+    EXPECT_TRUE(readContext->OnSecurityFrameReceived().IsOk());
+  }
+  const Http2Status cycle2_overflow = readContext->OnSecurityFrameReceived();
+  EXPECT_FALSE(cycle2_overflow.IsOk());
+  EXPECT_EQ(cycle2_overflow.GetConnectionErrorCode(),
+            Http2ErrorCode::kEnhanceYourCalm);
+
+  // Explicitly pausing the read loop (SetPauseReadLoop) also resets the
+  // counter for the next cycle.
+  readContext->SetPauseReadLoop();
+  for (uint32_t i = 0u; i < kCurrentCycleMaxSecurityFrames; ++i) {
+    EXPECT_TRUE(readContext->OnSecurityFrameReceived().IsOk());
+  }
+  const Http2Status cycle3_overflow = readContext->OnSecurityFrameReceived();
+  EXPECT_FALSE(cycle3_overflow.IsOk());
+  EXPECT_EQ(cycle3_overflow.GetConnectionErrorCode(),
+            Http2ErrorCode::kEnhanceYourCalm);
+}
+
+TEST_P(ReadContextTest, OnSecurityFrameReceivedResetsAtMaxFramesReadBoundary) {
+  // Non-security frames below kMaxFramesReadPerReadCycle must not reset the
+  // security frame counter.
+  for (uint32_t i = 0u; i < kCurrentCycleMaxSecurityFrames; ++i) {
+    EXPECT_TRUE(readContext->OnSecurityFrameReceived().IsOk());
+  }
+
+  Http2FrameHeader data_header;
+  data_header.length = 10u;
+  data_header.type = 0u;  // DATA frame
+  data_header.flags = 0u;
+  data_header.stream_id = 1u;
+
+  for (uint32_t i = 0u; i < kMaxFramesReadPerReadCycle - 1u; ++i) {
+    readContext->SetCurrentFrameHeader(data_header);
+  }
+  const Http2Status overflow_result = readContext->OnSecurityFrameReceived();
+  EXPECT_FALSE(overflow_result.IsOk());
+  EXPECT_EQ(overflow_result.GetConnectionErrorCode(),
+            Http2ErrorCode::kEnhanceYourCalm);
+
+  // Hitting kMaxFramesReadPerReadCycle pauses the read loop and resets all
+  // read-cycle counters, allowing SECURITY frames in the next cycle.
+  readContext->SetCurrentFrameHeader(data_header);
+  EXPECT_TRUE(readContext->TestOnlyCheckCounters(
+      /*expected_bytes_read=*/0u, /*expected_read_count=*/0u,
+      /*should_pause=*/true));
+  EXPECT_TRUE(readContext->OnSecurityFrameReceived().IsOk());
 }
 
 INSTANTIATE_TEST_SUITE_P(ReadContext, ReadContextTest, ::testing::Bool());

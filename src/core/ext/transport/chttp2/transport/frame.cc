@@ -980,4 +980,17 @@ Payload Size Limits and Chunking
 a hard 16 KB upper bound, we guarantee that the frame will safely fit within any
 compliant peer's single-frame receive buffer without requiring payload chunking.
 
+Frame Count Limits
+
+   The current implementation enforces a limit of 64 incoming SECURITY frames
+   per read cycle (kCurrentCycleMaxSecurityFrames).
+
+   This limit protects against SECURITY frame floods, as SECURITY frames are
+   not subject to HTTP/2 flow control and are intended for infrequent
+   transport-level security updates (e.g., periodic key rotation).
+   Incoming SECURITY frames are counted unconditionally before passing the
+   payload to the framing extension, even if SECURITY frames were not
+   negotiated. If a peer exceeds this limit, the endpoint MUST treat this as a
+   CONNECTION ERROR of type ENHANCE_YOUR_CALM.
+
 */
