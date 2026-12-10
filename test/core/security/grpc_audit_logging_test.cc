@@ -116,13 +116,14 @@ TEST(StdoutLoggerTest, LoggerFactoryExistenceChecks) {
   EXPECT_TRUE(AuditLoggerRegistry::FactoryExists("stdout_logger"));
 }
 
-TEST(StdoutLoggerTest, StdoutLoggerCreationAndLogInvocation) {
+TEST(StdoutLoggerTest, StdoutLoggerCreationAndLogInvocationEscapesStrings) {
   auto result =
       AuditLoggerRegistry::ParseConfig("stdout_logger", Json::FromObject({}));
   ASSERT_TRUE(result.ok());
   auto logger =
       AuditLoggerRegistry::CreateAuditLogger(std::move(result.value()));
-  AuditContext context("method", "spiffe", "policy", "rule", true);
+  AuditContext context("method\"\n\\", "spiffe\"\n\\", "policy\"\n\\",
+                       "rule\"\n\\", true);
   ::testing::internal::CaptureStdout();
   absl::Time time_before_log = absl::Now();
   logger->Log(context);
@@ -147,8 +148,9 @@ TEST(StdoutLoggerTest, StdoutLoggerCreationAndLogInvocation) {
   Json::Object json_object = object;
   json_object.erase("timestamp");
   EXPECT_EQ(JsonDump(Json::FromObject(json_object)),
-            "{\"authorized\":true,\"matched_rule\":\"rule\",\"policy_name\":"
-            "\"policy\",\"principal\":\"spiffe\",\"rpc_method\":\"method\"}");
+            "{\"authorized\":true,\"matched_rule\":\"rule\\\"\\n\\\\\","
+            "\"policy_name\":\"policy\\\"\\n\\\\\",\"principal\":"
+            "\"spiffe\\\"\\n\\\\\",\"rpc_method\":\"method\\\"\\n\\\\\"}");
 }
 
 }  // namespace testing

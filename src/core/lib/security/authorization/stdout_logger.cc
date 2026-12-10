@@ -23,8 +23,8 @@
 #include <string>
 
 #include "src/core/util/grpc_check.h"
+#include "src/core/util/json/json_writer.h"
 #include "absl/status/statusor.h"
-#include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
@@ -35,18 +35,25 @@ namespace experimental {
 namespace {
 
 constexpr absl::string_view kName = "stdout_logger";
-constexpr char kLogFormat[] =
-    "{\"grpc_audit_log\":{\"timestamp\":\"%s\",\"rpc_method\":\"%s\","
-    "\"principal\":\"%s\",\"policy_name\":\"%s\",\"matched_rule\":\"%s\","
-    "\"authorized\":%s}}\n";
 
 }  // namespace
 
 void StdoutAuditLogger::Log(const AuditContext& context) {
-  absl::FPrintF(stdout, kLogFormat, absl::FormatTime(absl::Now()),
-                context.rpc_method(), context.principal(),
-                context.policy_name(), context.matched_rule(),
-                context.authorized() ? "true" : "false");
+  std::string log = JsonDump(Json::FromObject({
+      {"grpc_audit_log",
+       Json::FromObject({
+           {"timestamp", Json::FromString(absl::FormatTime(absl::Now()))},
+           {"rpc_method", Json::FromString(std::string(context.rpc_method()))},
+           {"principal", Json::FromString(std::string(context.principal()))},
+           {"policy_name",
+            Json::FromString(std::string(context.policy_name()))},
+           {"matched_rule",
+            Json::FromString(std::string(context.matched_rule()))},
+           {"authorized", Json::FromBool(context.authorized())},
+       })},
+  }));
+  log.push_back('\n');
+  std::fputs(log.c_str(), stdout);
 }
 
 absl::string_view StdoutAuditLoggerFactory::Config::name() const {
